@@ -32,6 +32,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::resource('users', UserController::class)->except(['show']);
 
         Route::get('/products/print', [ProductController::class, 'print'])->name('products.print');
+        Route::get('/products/print/excel', [ProductController::class, 'exportPriceList'])->name('products.print.excel');
         Route::patch('/products/prices', [ProductController::class, 'updatePrices'])->name('products.prices.update');
         Route::patch('/products/order', [ProductController::class, 'updateOrder'])->name('products.order.update');
         Route::resource('products', ProductController::class)->except(['show']);

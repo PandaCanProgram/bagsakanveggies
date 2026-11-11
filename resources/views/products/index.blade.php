@@ -22,7 +22,7 @@
 
 @section('content')
     <section id="products" class="section" aria-labelledby="products-title">
-        <div class="container">
+        <div class="container" x-data="catalogSearch(@js($products->map(fn ($product) => $product->only(['id', 'name']))->values()))">
             <nav class="shelf-tabs" aria-label="Shop by category">
                 @foreach (\App\Models\Product::CATEGORIES as $value => $label)
                     <a href="{{ route(\App\Models\Product::STOREFRONT_ROUTES[$value]) }}" class="shelf-tab" @if ($category === $value) aria-current="page" @endif>{{ $label }}</a>
@@ -46,10 +46,27 @@
                     @endif
                 </div>
             @else
+                <form class="catalog-search" role="search" aria-label="Search {{ strtolower($pageName) }}" @submit.prevent x-cloak>
+                    <div class="catalog-search-field">
+                        <label for="catalog-search" class="sr-only">Search {{ strtolower($pageName) }}</label>
+                        <x-icon name="search" size="18" class="catalog-search-icon" />
+                        <input id="catalog-search" class="input" type="search" x-ref="searchInput" x-model="searchQuery"
+                               placeholder="Search {{ strtolower($pageName) }}" autocomplete="off"
+                               @keydown.escape.prevent="clearSearch()">
+                    </div>
+                    <button type="button" class="btn btn-secondary" x-show="searchQuery.length" @click="clearSearch()">Clear</button>
+                    <span class="sr-only" role="status" x-text="searchResultLabel"></span>
+                </form>
+                <div class="empty-state" x-show="matchingIds?.size === 0" x-cloak>
+                    <span class="empty-state-icon"><x-icon name="search" size="28" /></span>
+                    <p class="empty-state-title">No matching products</p>
+                    <p class="empty-state-text">Try another name or choose a different category.</p>
+                </div>
                 <div class="product-grid">
                     @foreach ($products as $product)
                         <article
                             class="product-card"
+                            x-show="matchesProduct({{ $product->id }})"
                             style="--swatch: {{ $product->swatchColor() }}"
                             x-data="productCard({{ $product->id }}, @js(array_column($product->variants, 'price')), @js(array_map(fn ($i) => $product->minQty($i), array_keys($product->variants))))"
                         >

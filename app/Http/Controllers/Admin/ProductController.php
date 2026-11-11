@@ -8,6 +8,8 @@ use App\Http\Requests\Admin\UpdatePricesRequest;
 use App\Http\Requests\Admin\UpdateProductOrderRequest;
 use App\Models\Product;
 use App\Services\DailyOrderSummary;
+use App\Support\SimpleXlsx;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -16,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ProductController extends Controller
 {
@@ -63,6 +66,37 @@ class ProductController extends Controller
         ]);
     }
 
+    public function exportPriceList(Request $request): StreamedResponse
+    {
+        $allCategories = $request->query('category') === 'all';
+        $category = $allCategories ? 'all' : $this->requestedCategory($request);
+        $pageName = $allCategories ? 'All categories' : Product::CATEGORIES[$category];
+        $products = $allCategories
+            ? Product::whereIn('category', array_keys(Product::CATEGORIES))->get()
+            : $this->productsIn($category);
+        $date = DailyOrderSummary::today()->toDateString();
+        $sheet = (new SimpleXlsx('Price list', [38, 22, 17, 17, 24]))
+            ->addRow(['PRICE LIST — '.$pageName], 'template-title', 25)->merge('A1:E1')
+            ->addRow(['Blank cells indicate no recorded price change for that unit.'], 'default', 22)->merge('A2:E2')
+            ->addRow(['Item name', 'Unit', 'Current price', 'Previous price', 'Last price update'], 'template-header', 24);
+
+        foreach ($products->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE) as $product) {
+            foreach ($product->variants as $variant) {
+                $change = $product->priceChangeForUnit($variant['label']);
+                $lastUpdate = $change === null ? '' : CarbonImmutable::parse($change['changed_at'])
+                    ->setTimezone(DailyOrderSummary::TIMEZONE)->toDateString();
+
+                $sheet->addRow([
+                    $product->name, $variant['label'], (int) $variant['price'], $change['previous_price'] ?? '', $lastUpdate,
+                ], ['cell', 'unit', 'money', 'money', 'cell'], max(23, ceil(mb_strlen($product->name) / 34) * 15, ceil(mb_strlen($variant['label']) / 18) * 15));
+            }
+        }
+
+        return response()->streamDownload(function () use ($sheet): void {
+            echo $sheet->toString();
+        }, 'price-list-'.Str::slug($pageName).'-'.$date.'.xlsx', ['Content-Type' => SimpleXlsx::MIME_TYPE]);
+    }
+
     public function create(Request $request): View
     {
         return view('admin.products.create', [
@@ -102,10 +136,14 @@ class ProductController extends Controller
 
     public function update(SaveProductRequest $request, Product $product): RedirectResponse
     {
-        $product->fill($request->productAttributes());
+        [$product, $replacedImagePath] = DB::transaction(function () use ($request, $product): array {
+            $product = Product::query()->lockForUpdate()->findOrFail($product->getKey());
+            $product->fill($request->productAttributes());
+            $replacedImagePath = $this->applyImage($request, $product);
+            $product->save();
 
-        $replacedImagePath = $this->applyImage($request, $product);
-        $product->save();
+            return [$product, $replacedImagePath];
+        });
 
         if ($replacedImagePath) {
             Storage::disk('public')->delete($replacedImagePath);
@@ -138,7 +176,7 @@ class ProductController extends Controller
         $updatedCount = DB::transaction(function () use ($prices): int {
             $updatedCount = 0;
 
-            foreach (Product::whereKey(array_keys($prices))->get() as $product) {
+            foreach (Product::whereKey(array_keys($prices))->orderBy('id')->lockForUpdate()->get() as $product) {
                 $variants = $product->variants;
 
                 foreach ($prices[$product->id] as $index => $price) {

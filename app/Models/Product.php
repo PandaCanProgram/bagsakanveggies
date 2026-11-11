@@ -174,7 +174,55 @@ class Product extends Model
 
     protected $casts = [
         'variants' => 'array',
+        'variant_price_history' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (Product $product): void {
+            if ($product->isDirty('variants')) {
+                $product->recordVariantPriceChanges();
+            }
+        });
+    }
+
+    /** @return array{previous_price: int, changed_at: string}|null */
+    public function priceChangeForUnit(string $label): ?array
+    {
+        return $this->variant_price_history[self::unitKey($label)] ?? null;
+    }
+
+    private function recordVariantPriceChanges(): void
+    {
+        $previousVariants = collect($this->getOriginal('variants'))
+            ->keyBy(fn (array $variant): string => self::unitKey($variant['label']));
+        $history = [];
+
+        foreach ($this->variants as $variant) {
+            $key = self::unitKey($variant['label']);
+            $previous = $previousVariants->get($key);
+
+            if ($previous === null) {
+                continue;
+            }
+
+            if ((int) $previous['price'] !== (int) $variant['price']) {
+                $history[$key] = [
+                    'previous_price' => (int) $previous['price'],
+                    'changed_at' => now()->toIso8601String(),
+                ];
+            } elseif ($change = $this->priceChangeForUnit($variant['label'])) {
+                $history[$key] = $change;
+            }
+        }
+
+        $this->variant_price_history = $history ?: null;
+    }
+
+    private static function unitKey(string $label): string
+    {
+        return mb_strtolower(trim($label));
+    }
 
     public function isFruit(): bool
     {

@@ -33,7 +33,7 @@
     ]))">
         @if ($hasProducts)
             <div class="a-toolbar a-price-sheet-toolbar">
-                <p class="a-toolbar-hint a-muted">Same order as the store. Print it, or download it as a PDF to send.</p>
+                <p class="a-toolbar-hint a-muted">Print or download a PDF in store order. Excel lists items alphabetically.</p>
                 <div class="a-summary-actions" :aria-busy="busy">
                     <button type="button" class="a-btn a-btn-secondary" onclick="window.print()" @disabled($products->isEmpty()) :disabled="busy || @js($products->isEmpty())">
                         <x-admin.icon name="printer" :size="18" />
@@ -47,6 +47,12 @@
                         <x-admin.icon name="download" :size="18" />
                         <span x-text="busy && downloadingAll ? 'Making PDF…' : 'Download all categories'">Download all categories</span>
                     </button>
+                    @if ($products->isNotEmpty())
+                        <a href="{{ route('admin.products.print.excel', ['category' => $category]) }}" class="a-btn a-btn-secondary">
+                            <x-admin.icon name="download" :size="18" />
+                            Download Excel
+                        </a>
+                    @endif
                 </div>
                 <p class="a-field-error a-summary-error" role="alert" x-show="failed" x-cloak>
                     The PDF could not be made. Reload the page, check your connection and try again.

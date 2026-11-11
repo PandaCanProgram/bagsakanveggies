@@ -12,7 +12,7 @@ class CustomerOrderWorkbook
     /**
      * @param  list<array{name: string, orders: list<array{id: int, time: string}>}>  $people
      */
-    public static function appendTo(SimpleXlsx $workbook, array $people, string $period): SimpleXlsx
+    public static function appendTo(SimpleXlsx $workbook, array $people, string $period, bool $showPickingCurrency = true): SimpleXlsx
     {
         if ($people === []) {
             return $workbook;
@@ -88,16 +88,19 @@ class CustomerOrderWorkbook
             $summaries[] = $sheet;
         }
 
+        $priceStyle = $showPickingCurrency ? 'money' : 'cell-right';
+        $totalStyle = $showPickingCurrency ? 'money-total' : 'total-right';
+
         foreach ($pricedLines as $line) {
             $picking->addRow([
                 $line['product'], $line['thousandths'] / 1000, $line['unit'], $line['priceCents'] / 100,
                 $line['totalCents'] / 100,
-            ], ['cell', 'quantity', 'unit', 'money', 'money'], self::lineHeight($line));
+            ], ['cell', 'quantity', 'unit', $priceStyle, $priceStyle], self::lineHeight($line));
         }
 
         $last = $picking->rowCount();
         $picking->addRow(['TOTAL', '', '', '', $last >= 5
-            ? SimpleXlsx::formula('SUM(E5:E'.$last.')', array_sum(array_column($pricedLines, 'totalCents')) / 100) : 0], ['total', 'total', 'total', 'total', 'money-total'], 24);
+            ? SimpleXlsx::formula('SUM(E5:E'.$last.')', array_sum(array_column($pricedLines, 'totalCents')) / 100) : 0], ['total', 'total', 'total', 'total', $totalStyle], 24);
 
         $workbook->addSheet($picking);
 

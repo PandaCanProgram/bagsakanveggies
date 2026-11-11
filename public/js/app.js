@@ -147,6 +147,38 @@ document.addEventListener('alpine:init', () => {
         },
     });
 
+    Alpine.data('catalogSearch', (products) => ({
+        searchQuery: '',
+        matchingIds: null,
+
+        init() {
+            this.$watch('searchQuery', (query) => this.filterProducts(query));
+        },
+
+        filterProducts(query) {
+            const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            this.matchingIds = terms.length ? new Set(products
+                .filter(({ name }) => terms.every((term) => name.toLowerCase().includes(term)))
+                .map(({ id }) => id)) : null;
+        },
+
+        matchesProduct(id) {
+            return this.matchingIds === null || this.matchingIds.has(id);
+        },
+
+        get searchResultLabel() {
+            if (this.matchingIds === null) return '';
+
+            const count = this.matchingIds.size;
+            return count === 1 ? '1 product found' : `${count} products found`;
+        },
+
+        clearSearch() {
+            this.searchQuery = '';
+            this.$refs.searchInput.focus();
+        },
+    }));
+
     // Shop card: type amounts in the Qty boxes, then "Add to cart" adds them all at once.
     // mins[i] is 0.5 for per-kilo sizes (ordered to 0.1 kg) and 1 for bags (whole only).
     Alpine.data('productCard', (productId, prices, mins) => ({

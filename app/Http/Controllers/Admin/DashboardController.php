@@ -99,7 +99,9 @@ class DashboardController extends Controller
         $sheet->addRow()
             ->addRow([$totalLabel, '', '', Format::peso($total)], ['total', 'total', 'total', 'total-right']);
 
-        return $this->download(CustomerOrderWorkbook::appendTo($sheet, $people, $summary->day->format('F j, Y')), 'orders-per-person-'.$summary->day->toDateString().'.xlsx');
+        $workbook = CustomerOrderWorkbook::appendTo($sheet, $people, $summary->day->format('F j, Y'), showPickingCurrency: false);
+
+        return $this->download($workbook, 'orders-per-person-'.$summary->day->toDateString().'.xlsx');
     }
 
     /** @return list<array<string, mixed>> */

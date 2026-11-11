@@ -46,6 +46,7 @@ class StorefrontTest extends TestCase
         }
 
         $response = $this->get(route($routeName))->assertOk()->assertSee($name)
+            ->assertSee('aria-label="Search '.strtolower($label).'"', false)
             ->assertSee('id="products-title" class="section-title">'.$label, false);
 
         foreach (self::categoryPages() as [$otherCategory, $otherName, $otherRoute, $otherLabel]) {

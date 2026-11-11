@@ -44,6 +44,12 @@ class CustomerOrderExportTest extends TestCase
             $picking = new SimpleXMLElement($parts['xl/worksheets/sheet2.xml']);
             $this->assertSame(3.0, (float) $picking->sheetData->row[4]->c[1]->v);
             $this->assertSame(300.0, (float) $picking->sheetData->row[5]->c[4]->v);
+            $styles = new SimpleXMLElement($parts['xl/styles.xml']);
+            $priceFormat = $route === 'admin.order-summary.export' ? '165' : '0';
+            foreach ([$picking->sheetData->row[4]->c[3], $picking->sheetData->row[4]->c[4], $picking->sheetData->row[5]->c[4]] as $cell) {
+                $this->assertSame($priceFormat, (string) $styles->cellXfs->xf[(int) $cell['s']]['numFmtId']);
+                $this->assertTrue(isset($cell->v));
+            }
             $matrix = new SimpleXMLElement($parts['xl/worksheets/sheet3.xml']);
             $this->assertSame('Juan', (string) $matrix->sheetData->row[3]->c[3]->is->t);
             $this->assertSame(3.0, (float) $matrix->sheetData->row[4]->c[3]->v);
@@ -205,7 +211,7 @@ class CustomerOrderExportTest extends TestCase
         }
     }
 
-    public function test_odd_packing_lists_have_no_empty_table_and_preserve_number_and_money_formats(): void
+    public function test_odd_packing_lists_have_no_empty_table_and_preserve_quantity_format(): void
     {
         $carrots = $this->product('Carrots');
         $okra = $this->product('Okra');
@@ -235,9 +241,6 @@ class CustomerOrderExportTest extends TestCase
                 $this->assertLessThan($lastPage, (int) $match[1]);
             }
         }
-        $picking = new SimpleXMLElement($parts['xl/worksheets/sheet2.xml']);
-        $this->assertSame('165', (string) $styles->cellXfs->xf[(int) $picking->sheetData->row[4]->c[3]['s']]['numFmtId']);
-        $this->assertStringContainsString('₱', (string) $styles->numFmts->numFmt['formatCode']);
         $this->assertStringContainsString('<v>3.997</v>', $parts['xl/worksheets/sheet4.xml']);
         $this->assertStringContainsString('Okra', $parts['xl/worksheets/sheet2.xml']);
     }
