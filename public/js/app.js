@@ -121,8 +121,8 @@ document.addEventListener('alpine:init', () => {
             return result;
         },
 
-        async add(productId, items) {
-            const added = await this.send(this.urls.add, { product_id: productId, items });
+        async add(productId, items, remarks = '') {
+            const added = await this.send(this.urls.add, { product_id: productId, items, remarks });
 
             if (added) {
                 this.notify('Added to your cart', { showCart: !this.open });
@@ -133,6 +133,7 @@ document.addEventListener('alpine:init', () => {
 
         setQty(line, qty) {
             return this.send(this.urls.update, {
+                key: line.key,
                 product_id: line.product_id,
                 variant_index: line.variant_index,
                 qty: snapQty(qty, line.min || 1),
@@ -141,6 +142,7 @@ document.addEventListener('alpine:init', () => {
 
         remove(line) {
             return this.send(this.urls.remove, {
+                key: line.key,
                 product_id: line.product_id,
                 variant_index: line.variant_index,
             });
@@ -183,6 +185,7 @@ document.addEventListener('alpine:init', () => {
     // mins[i] is 0.5 for per-kilo sizes (ordered to 0.1 kg) and 1 for bags (whole only).
     Alpine.data('productCard', (productId, prices, mins) => ({
         qtys: prices.map(() => ''),
+        remarks: '',
         loading: false,
 
         qtyAt(i) {
@@ -214,8 +217,9 @@ document.addEventListener('alpine:init', () => {
                 .map((qty, variant_index) => ({ variant_index, qty: this.qtyAt(variant_index) }))
                 .filter((item) => item.qty > 0);
 
-            if (await Alpine.store('cart').add(productId, items)) {
+            if (await Alpine.store('cart').add(productId, items, this.remarks.trim())) {
                 this.qtys = this.qtys.map(() => '');
+                this.remarks = '';
             }
 
             this.loading = false;

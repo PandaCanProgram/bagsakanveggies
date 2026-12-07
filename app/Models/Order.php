@@ -50,8 +50,10 @@ class Order extends Model
 
     public function messengerText(): string
     {
-        $itemLines = $this->items->map(function (OrderItem $item) {
-            return "- {$item->product_name} ({$item->variant_label}) x".Format::qty($item->qty).' = '.Format::peso($item->line_total);
+        $itemLines = $this->items->map(function (OrderItem $item): string {
+            $line = "- {$item->product_name} ({$item->variant_label}) x".Format::qty($item->qty).' = '.Format::peso($item->line_total);
+
+            return $item->remarks === null ? $line : $line."\n  Remarks: ".$item->remarks;
         })->implode("\n");
 
         $text = "Hi! Confirming Order #{$this->id}:\n{$itemLines}\n\n"

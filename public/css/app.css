@@ -712,6 +712,12 @@ button:disabled { cursor: not-allowed; }
 
 .variant-list { margin-bottom: 12px; }
 
+.product-remarks { margin-bottom: 12px; }
+.product-remarks label { display: block; margin-bottom: 4px; font-size: 0.8125rem; font-weight: 600; }
+.product-remarks label span { color: var(--ink-2); font-weight: 400; }
+.product-remarks .input { min-height: 54px; padding: 8px; resize: vertical; }
+.item-remarks { margin-top: 4px; color: var(--ink-2); font-size: 0.8125rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .btn-add:hover:not(:disabled) { border-color: var(--ink-3); }
 
 .btn-add-label { display: inline-flex; align-items: center; gap: inherit; }

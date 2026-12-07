@@ -7,6 +7,7 @@
             <div class="cart-line-main">
                 <p class="cart-line-name" x-text="line.name"></p>
                 <p class="cart-line-meta" x-text="line.variant_label + ' · ' + peso(line.unit_price) + ' each'"></p>
+                <p class="item-remarks" x-show="line.remarks" x-cloak>Remarks: <span x-text="line.remarks"></span></p>
 
                 <div class="stepper stepper-sm" role="group" :aria-label="'Quantity of ' + line.name + ', ' + line.variant_label">
                     <button

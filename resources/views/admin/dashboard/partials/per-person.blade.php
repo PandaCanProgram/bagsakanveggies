@@ -55,6 +55,9 @@
                             <th scope="row">
                                 <span class="a-emoji" aria-hidden="true">{{ $line['emoji'] }}</span> {{ $line['product'] }}
                                 <span class="a-item-size">{{ $line['size'] }}</span>
+                                @if ($line['remarks'] !== null)
+                                    <span class="a-item-remarks">Remarks: {{ $line['remarks'] }}</span>
+                                @endif
                             </th>
                             <td class="a-num">{{ \App\Support\Format::qty($line['qty']) }}</td>
                             <td class="a-num">{{ \App\Support\Format::peso($line['amount']) }}</td>

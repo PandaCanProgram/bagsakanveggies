@@ -4,10 +4,13 @@ namespace App\Services;
 
 use App\Models\Product;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Validation\ValidationException;
 
 class CartService
 {
     protected const SESSION_KEY = 'cart';
+
+    public const MAX_REMARKS_LENGTH = 500;
 
     protected function raw(): array
     {
@@ -19,28 +22,36 @@ class CartService
         Session::put(self::SESSION_KEY, $cart);
     }
 
-    public function add(int $productId, int $variantIndex, float $qty): void
+    public function add(int $productId, int $variantIndex, float $qty, ?string $remarks = null): void
     {
         $cart = $this->raw();
+        $remarks = trim($remarks ?? '');
+        $remarks = $remarks === '' ? null : $remarks;
         $key = "{$productId}:{$variantIndex}";
-        $qty = $this->normalize($productId, $variantIndex, ($cart[$key] ?? 0) + $qty);
+
+        if ($remarks !== null) {
+            $key .= ':'.hash('sha256', $remarks);
+        }
+
+        $qty = $this->normalize($productId, $variantIndex, $this->entryQty($cart[$key] ?? 0) + $qty);
 
         if ($qty > 0) {
-            $cart[$key] = $qty;
+            $cart[$key] = ['qty' => $qty, 'remarks' => $remarks];
             $this->save($cart);
         }
     }
 
-    public function updateQty(int $productId, int $variantIndex, float $qty): void
+    public function updateQty(int $productId, int $variantIndex, float $qty, ?string $key = null): void
     {
         $cart = $this->raw();
-        $key = "{$productId}:{$variantIndex}";
+        $key = $this->resolveKey($productId, $variantIndex, $key);
         $qty = $this->normalize($productId, $variantIndex, $qty);
 
         if ($qty <= 0) {
             unset($cart[$key]);
         } else {
-            $cart[$key] = $qty;
+            $entry = $cart[$key] ?? null;
+            $cart[$key] = ['qty' => $qty, 'remarks' => is_array($entry) ? $entry['remarks'] : null];
         }
 
         $this->save($cart);
@@ -56,11 +67,32 @@ class CartService
         return $product?->variant($variantIndex) ? $product->normalizeQty($variantIndex, $qty) : 0.0;
     }
 
-    public function remove(int $productId, int $variantIndex): void
+    public function remove(int $productId, int $variantIndex, ?string $key = null): void
     {
         $cart = $this->raw();
-        unset($cart["{$productId}:{$variantIndex}"]);
+        unset($cart[$this->resolveKey($productId, $variantIndex, $key)]);
         $this->save($cart);
+    }
+
+    private function resolveKey(int $productId, int $variantIndex, ?string $key): string
+    {
+        $base = "{$productId}:{$variantIndex}";
+
+        if ($key === null) {
+            return $base;
+        }
+
+        if (! array_key_exists($key, $this->raw()) || ($key !== $base && ! str_starts_with($key, $base.':'))) {
+            throw ValidationException::withMessages(['key' => 'This cart item is no longer available. Reload the page and try again.']);
+        }
+
+        return $key;
+    }
+
+    /** @param float|int|array{qty: float, remarks: string|null} $entry */
+    private function entryQty(float|int|array $entry): float
+    {
+        return (float) (is_array($entry) ? $entry['qty'] : $entry);
     }
 
     public function clear(): void
@@ -87,7 +119,8 @@ class CartService
 
         $lines = [];
 
-        foreach ($cart as $key => $qty) {
+        foreach ($cart as $key => $entry) {
+            $qty = $this->entryQty($entry);
             [$productId, $variantIndex] = array_map('intval', explode(':', $key));
             $product = $products->get($productId);
             $variant = $product?->variant($variantIndex);
@@ -105,6 +138,7 @@ class CartService
                 'variant_label' => $variant['label'],
                 'unit_price' => $variant['price'],
                 'qty' => (float) $qty,
+                'remarks' => is_array($entry) ? $entry['remarks'] : null,
                 'min' => $product->minQty($variantIndex),
                 'line_total' => round($variant['price'] * $qty, 2),
             ];
@@ -120,7 +154,7 @@ class CartService
 
     public function totalQty(): float
     {
-        return (float) array_sum($this->raw());
+        return (float) array_sum(array_map($this->entryQty(...), $this->raw()));
     }
 
     public function subtotal(): float

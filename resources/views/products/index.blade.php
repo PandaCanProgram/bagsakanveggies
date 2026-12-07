@@ -123,6 +123,14 @@
                                     @endforeach
                                 </ul>
 
+                                <div class="product-remarks">
+                                    <label for="remarks-{{ $product->id }}">Remarks <span>(optional)</span></label>
+                                    <textarea id="remarks-{{ $product->id }}" class="input" rows="2"
+                                              maxlength="{{ \App\Services\CartService::MAX_REMARKS_LENGTH }}" x-model="remarks"
+                                              placeholder="E.g. ripe or unripe"
+                                              aria-label="Remarks for {{ $product->name }} (optional)"></textarea>
+                                </div>
+
                                 <button
                                     type="button"
                                     class="btn btn-block btn-add"

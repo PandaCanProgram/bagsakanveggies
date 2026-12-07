@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
 class PerPersonOrderSummary
 {
     /**
-     * @param  list<array{name: string, contact_number: string, addresses: list<string>, orders: list<array{id: int, time: string}>, lines: list<array{product: string, emoji: string, size: string, qty: float, amount: float}>, delivery_fee: float, total: float}>  $people  In the order they first ordered.
+     * @param  list<array{name: string, contact_number: string, addresses: list<string>, orders: list<array{id: int, time: string}>, lines: list<array{product: string, emoji: string, size: string, remarks: string|null, qty: float, amount: float}>, delivery_fee: float, total: float}>  $people  In the order they first ordered.
      */
     public function __construct(
         public readonly CarbonImmutable $day,
@@ -63,15 +63,17 @@ class PerPersonOrderSummary
     }
 
     /**
-     * One line per product and size, A to Z; the same item ordered twice is added up.
+     * One line per product, size and remarks, A to Z; matching instructions are added up together.
      *
      * @param  Collection<int, OrderItem>  $items
-     * @return list<array{product: string, emoji: string, size: string, qty: float, amount: float}>
+     * @return list<array{product: string, emoji: string, size: string, remarks: string|null, qty: float, amount: float}>
      */
     protected static function lines(Collection $items): array
     {
         return $items
-            ->groupBy(fn (OrderItem $item) => ($item->product_id ?? 'deleted: '.$item->product_name).' | '.$item->variant_label)
+            ->groupBy(fn (OrderItem $item): string => json_encode([
+                $item->product_id ?? 'deleted: '.$item->product_name, $item->variant_label, $item->remarks,
+            ], JSON_THROW_ON_ERROR))
             ->map(function (Collection $sameItems) {
                 $name = $sameItems->first()->product?->name ?? $sameItems->first()->product_name;
 
@@ -79,6 +81,7 @@ class PerPersonOrderSummary
                     'product' => $name,
                     'emoji' => Product::emojiFor($name),
                     'size' => $sameItems->first()->variant_label,
+                    'remarks' => $sameItems->first()->remarks,
                     'qty' => (float) $sameItems->sum('qty'),
                     'amount' => (float) $sameItems->sum('line_total'),
                 ];

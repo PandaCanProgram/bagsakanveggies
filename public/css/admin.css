@@ -1501,6 +1501,7 @@ td.a-col-updated { padding-top: 36px !important; }
 .a-person .a-summary-table { margin-top: 0; border: 0; border-top: 1px solid var(--color-border); }
 
 .a-item-size { display: block; color: var(--color-muted-foreground); font-size: 14px; font-weight: 400; }
+.a-item-remarks { display: block; margin-top: var(--space-1); color: var(--color-muted-foreground); font-size: 14px; font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* A delivery fee row above the total keeps the heavy rule on the first footer row only */
 .a-summary-table tfoot tr + tr > * { border-top-width: 1px; }

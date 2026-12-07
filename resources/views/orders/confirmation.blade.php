@@ -105,6 +105,9 @@
                             <div>
                                 <p class="receipt-name">{{ $item->product_name }}</p>
                                 <p class="receipt-meta">{{ $item->variant_label }} · {{ \App\Support\Format::qty($item->qty) }} × {{ \App\Support\Format::peso($item->unit_price) }}</p>
+                                @if ($item->remarks !== null)
+                                    <p class="item-remarks">Remarks: {{ $item->remarks }}</p>
+                                @endif
                             </div>
                             <span class="receipt-total">{{ \App\Support\Format::peso($item->line_total) }}</span>
                         </li>

@@ -21,7 +21,7 @@ class DailyOrderSummary
     public const TIMEZONE = 'Asia/Manila';
 
     /**
-     * @param  list<array{product: string, emoji: string, quantity: string}>  $lines  One line per product, A to Z.
+     * @param  list<array{product: string, emoji: string, quantity: string, remarks: list<array{customer: string, order_id: int, quantity: string, unit: string, text: string}>}>  $lines  One line per product, A to Z.
      */
     public function __construct(
         public readonly CarbonImmutable $day,
@@ -54,17 +54,26 @@ class DailyOrderSummary
             ->get();
 
         $items = $orders->flatMap->items;
+        $orderNames = $orders->pluck('full_name', 'id');
 
         // One line per product even if it was renamed during the day; deleted products keep the name they were ordered under.
         $lines = $items
             ->groupBy(fn (OrderItem $item) => $item->product_id ?? 'deleted: '.$item->product_name)
-            ->map(function (Collection $productItems) {
+            ->map(function (Collection $productItems) use ($orderNames): array {
                 $name = $productItems->first()->product?->name ?? $productItems->first()->product_name;
 
                 return [
                     'product' => $name,
                     'emoji' => Product::emojiFor($name),
                     'quantity' => self::describe(self::amounts($productItems)),
+                    'remarks' => $productItems->filter(fn (OrderItem $item): bool => $item->remarks !== null)
+                        ->map(fn (OrderItem $item): array => [
+                            'customer' => $orderNames[$item->order_id],
+                            'order_id' => $item->order_id,
+                            'quantity' => Format::qty($item->qty),
+                            'unit' => $item->variant_label,
+                            'text' => $item->remarks,
+                        ])->values()->all(),
                 ];
             })
             ->sortBy('product', SORT_NATURAL | SORT_FLAG_CASE)

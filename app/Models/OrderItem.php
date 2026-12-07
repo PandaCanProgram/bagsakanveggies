@@ -14,6 +14,7 @@ class OrderItem extends Model
         'unit_price',
         'qty',
         'line_total',
+        'remarks',
     ];
 
     protected $casts = [

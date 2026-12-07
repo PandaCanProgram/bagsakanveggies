@@ -47,6 +47,7 @@ class OrderController extends Controller
                     'unit_price' => $line['unit_price'],
                     'qty' => $line['qty'],
                     'line_total' => $line['line_total'],
+                    'remarks' => $line['remarks'],
                 ]);
             }
 
