@@ -402,13 +402,13 @@ class AdminDashboardTest extends TestCase
         $summary = $this->get(route('admin.order-summary.export', ['date' => '2026-10-01']))->assertOk();
         $rows = $this->sheetRows($summary->streamedContent());
         $this->assertContains(['Orders received: 1'], $rows);
-        $this->assertContains(['Sayote', '1 kg'], $rows);
+        $this->assertContains(['Sayote', '1 kg', ''], $rows);
         $this->assertStringNotContainsString('Okra', json_encode($rows));
 
         $people = $this->get(route('admin.orders-per-person.export', ['date' => '2026-10-01']))->assertOk();
         $rows = $this->sheetRows($people->streamedContent());
         $this->assertContains(['Orders received: 1 from 1 person'], $rows);
-        $this->assertSame(['TOTAL FOR THE DAY', '', '', '₱100'], end($rows));
+        $this->assertSame(['TOTAL FOR THE DAY', '', '', '₱100', ''], end($rows));
         $this->assertStringNotContainsString('Okra', json_encode($rows));
     }
 
@@ -542,9 +542,9 @@ class AdminDashboardTest extends TestCase
         $rows = $this->sheetRows($response->streamedContent());
         $this->assertSame(['Orders received: 2 from 1 person'], $rows[2]);
         $this->assertContains(['1. Juan Dela Cruz'], $rows);
-        $this->assertContains(['Sayote', '1 kg', '3', '₱300'], $rows);
-        $this->assertContains(['Delivery fee', '', '', '₱50'], $rows);
-        $this->assertSame(['TOTAL FOR SELECTED PEOPLE', '', '', '₱350'], end($rows));
+        $this->assertContains(['Sayote', '1 kg', '3', '₱300', ''], $rows);
+        $this->assertContains(['Delivery fee', '', '', '₱50', ''], $rows);
+        $this->assertSame(['TOTAL FOR SELECTED PEOPLE', '', '', '₱350', ''], end($rows));
         $this->assertStringNotContainsString('09281112222', json_encode($rows));
         $this->assertStringNotContainsString('Other Address', json_encode($rows));
     }
@@ -569,7 +569,7 @@ class AdminDashboardTest extends TestCase
         $this->assertSame(['Orders received: 2 from 2 people'], $rows[2]);
         $this->assertSame(['1. Juan Dela Cruz'], $rows[4]);
         $this->assertContains(['2. Maria Santos'], $rows);
-        $this->assertSame(['TOTAL FOR SELECTED PEOPLE', '', '', '₱300'], end($rows));
+        $this->assertSame(['TOTAL FOR SELECTED PEOPLE', '', '', '₱300', ''], end($rows));
         $this->assertStringNotContainsString('Pedro Santos', json_encode($rows));
     }
 
@@ -619,21 +619,21 @@ class AdminDashboardTest extends TestCase
             ['CP or Viber: 09171234567'],
             ['Address: Brgy 1'],
             ['Orders: #1 (8:00 AM), #3 (4:45 PM)'],
-            ['Item', 'Size', 'Qty', 'Amount'],
-            ['Fresh Carrots', '10 kg bag', '1', '₱100'],
-            ['Fresh Carrots', '1 kg', '1', '₱100'],
-            ['Sayote', '1 kg', '2', '₱200'],
-            ['TOTAL', '', '', '₱400'],
+            ['Item', 'Size', 'Qty', 'Amount', 'Remarks'],
+            ['Fresh Carrots', '10 kg bag', '1', '₱100', ''],
+            ['Fresh Carrots', '1 kg', '1', '₱100', ''],
+            ['Sayote', '1 kg', '2', '₱200', ''],
+            ['TOTAL', '', '', '₱400', ''],
             [],
             ['2. Maria Santos'],
             ['CP or Viber: 09281112222'],
             ['Address: Purok 5'],
             ['Order: #2 (10:00 AM)'],
-            ['Item', 'Size', 'Qty', 'Amount'],
-            ['Sayote', '1 kg', '0.5', '₱50'],
-            ['TOTAL', '', '', '₱50'],
+            ['Item', 'Size', 'Qty', 'Amount', 'Remarks'],
+            ['Sayote', '1 kg', '0.5', '₱50', ''],
+            ['TOTAL', '', '', '₱50', ''],
             [],
-            ['TOTAL FOR THE DAY', '', '', '₱450'],
+            ['TOTAL FOR THE DAY', '', '', '₱450', ''],
         ], $this->sheetRows($response->streamedContent()));
     }
 
@@ -654,10 +654,10 @@ class AdminDashboardTest extends TestCase
             ['October 1, 2026'],
             ['Orders received: 2'],
             [],
-            ['Product', 'Total Qty Ordered'],
-            ['Fresh Carrots', '10 kg'],
-            ['Sayote', '3 kg'],
-            ['TOTAL', '13 kg'],
+            ['Product', 'Total Qty Ordered', 'Remarks'],
+            ['Fresh Carrots', '10 kg', ''],
+            ['Sayote', '3 kg', ''],
+            ['TOTAL', '13 kg', ''],
         ], $this->sheetRows($response->streamedContent()));
     }
 }

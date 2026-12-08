@@ -44,22 +44,19 @@ class DashboardController extends Controller
         $orderIds = collect($people)->flatMap(fn (array $person): array => array_column($person['orders'], 'id'))->all();
         $summary = DailyOrderSummary::for($day, $orderIds);
 
-        $sheet = (new SimpleXlsx('Order summary', [36, 22]))
+        $sheet = (new SimpleXlsx('Order summary', [36, 22, 32]))
             ->addRow(['DAILY ORDER SUMMARY'], 'title')
             ->addRow([$summary->day->format('F j, Y')])
             ->addRow(['Orders received: '.$summary->orderCount])
             ->addRow()
-            ->addRow(['Product', 'Total Qty Ordered'], ['header', 'header-right']);
+            ->addRow(['Product', 'Total Qty Ordered', 'Remarks'], ['header', 'header-right', 'header']);
 
         foreach ($summary->lines as $line) {
-            $sheet->addRow([$line['product'], $line['quantity']], ['cell', 'cell-right']);
-
-            foreach ($line['remarks'] as $remark) {
-                $this->addRemarksRow($sheet, $remark['customer'].' · Order #'.$remark['order_id'].' · '.$remark['quantity'].' × '.$remark['unit'].' — Remarks: '.$remark['text'], 'B', 54);
-            }
+            $remarks = collect($line['remarks'])->pluck('text')->filter(fn (string $text): bool => $text !== '')->unique()->implode("\n");
+            $sheet->addRow([$line['product'], $line['quantity'], $remarks], ['cell', 'cell-right', 'cell'], $this->remarksHeight($remarks));
         }
 
-        $sheet->addRow(['TOTAL', $summary->total], ['total', 'total-right']);
+        $sheet->addRow(['TOTAL', $summary->total, ''], ['total', 'total-right', 'total']);
 
         return $this->download(CustomerOrderWorkbook::appendTo($sheet, $people, $day->format('F j, Y')), 'order-summary-'.$summary->day->toDateString().'.xlsx');
     }
@@ -76,7 +73,7 @@ class DashboardController extends Controller
         $total = array_sum(array_column($people, 'total'));
         $totalLabel = $personCount < count($summary->people) ? 'TOTAL FOR SELECTED PEOPLE' : 'TOTAL FOR THE DAY';
 
-        $sheet = (new SimpleXlsx('Orders per person', [36, 16, 8, 14]))
+        $sheet = (new SimpleXlsx('Orders per person', [36, 16, 8, 14, 32]))
             ->addRow(['ORDERS PER PERSON'], 'title')
             ->addRow([$summary->day->format('F j, Y')])
             ->addRow(['Orders received: '.$orderCount.' from '.$personCount.' '.Str::plural('person', $personCount)]);
@@ -87,37 +84,37 @@ class DashboardController extends Controller
                 ->addRow(['CP or Viber: '.$person['contact_number']])
                 ->addRow(['Address: '.implode(' | ', $person['addresses'])])
                 ->addRow([Str::plural('Order', count($person['orders'])).': '.collect($person['orders'])->map(fn (array $order) => '#'.$order['id'].' ('.$order['time'].')')->implode(', ')])
-                ->addRow(['Item', 'Size', 'Qty', 'Amount'], ['header', 'header', 'header-right', 'header-right']);
+                ->addRow(['Item', 'Size', 'Qty', 'Amount', 'Remarks'], ['header', 'header', 'header-right', 'header-right', 'header']);
 
             foreach ($person['lines'] as $line) {
-                $sheet->addRow([$line['product'], $line['size'], Format::qty($line['qty']), Format::peso($line['amount'])], ['cell', 'cell', 'cell-right', 'cell-right']);
-
-                if ($line['remarks'] !== null && $line['remarks'] !== '') {
-                    $this->addRemarksRow($sheet, 'Remarks: '.$line['remarks'], 'D', 70);
-                }
+                $remarks = $line['remarks'] ?? '';
+                $sheet->addRow([$line['product'], $line['size'], Format::qty($line['qty']), Format::peso($line['amount']), $remarks], ['cell', 'cell', 'cell-right', 'cell-right', 'cell'], $this->remarksHeight($remarks));
             }
 
             if ($person['delivery_fee'] > 0) {
-                $sheet->addRow(['Delivery fee', '', '', Format::peso($person['delivery_fee'])], ['cell', 'cell', 'cell', 'cell-right']);
+                $sheet->addRow(['Delivery fee', '', '', Format::peso($person['delivery_fee']), ''], ['cell', 'cell', 'cell', 'cell-right', 'cell']);
             }
 
-            $sheet->addRow(['TOTAL', '', '', Format::peso($person['total'])], ['total', 'total', 'total', 'total-right']);
+            $sheet->addRow(['TOTAL', '', '', Format::peso($person['total']), ''], ['total', 'total', 'total', 'total-right', 'total']);
         }
 
         $sheet->addRow()
-            ->addRow([$totalLabel, '', '', Format::peso($total)], ['total', 'total', 'total', 'total-right']);
+            ->addRow([$totalLabel, '', '', Format::peso($total), ''], ['total', 'total', 'total', 'total-right', 'total']);
 
         $workbook = CustomerOrderWorkbook::appendTo($sheet, $people, $summary->day->format('F j, Y'), showPickingCurrency: false);
 
         return $this->download($workbook, 'orders-per-person-'.$summary->day->toDateString().'.xlsx');
     }
 
-    private function addRemarksRow(SimpleXlsx $sheet, string $text, string $lastColumn, int $charactersPerLine): void
+    private function remarksHeight(string $text): ?int
     {
-        $row = $sheet->rowCount() + 1;
-        $lines = array_sum(array_map(fn (string $line): int => max(1, (int) ceil(mb_strlen($line) / $charactersPerLine)), explode("\n", $text)));
-        $sheet->addRow([$text], 'cell', min(409, max(24, $lines * 14 + 8)))
-            ->merge('A'.$row.':'.$lastColumn.$row);
+        if ($text === '') {
+            return null;
+        }
+
+        $lines = array_sum(array_map(fn (string $line): int => max(1, (int) ceil(mb_strlen($line) / 30)), explode("\n", $text)));
+
+        return min(409, max(24, $lines * 14 + 8));
     }
 
     /** @return list<array<string, mixed>> */

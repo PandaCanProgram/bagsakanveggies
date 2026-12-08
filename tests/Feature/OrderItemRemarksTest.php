@@ -102,8 +102,15 @@ class OrderItemRemarksTest extends TestCase
         $this->assertSame(0, app(CartService::class)->itemCount());
         $admin = User::factory()->create(['is_admin' => true]);
         foreach (['people', ''] as $view) {
-            $this->actingAs($admin)->get(route('admin.home', ['view' => $view]))
-                ->assertOk()->assertSee(e($remark), false)->assertDontSee($remark, false)->assertSeeText('Juan Dela Cruz');
+            $response = $this->actingAs($admin)->get(route('admin.home', ['view' => $view]))
+                ->assertOk()->assertSee(e($remark), false)->assertDontSee($remark, false);
+
+            if ($view === 'people') {
+                $response->assertSeeText('Juan Dela Cruz')->assertSeeText('Order #'.$order->id);
+            } else {
+                $response->assertDontSeeText('Juan Dela Cruz')->assertDontSeeText('Order #'.$order->id)
+                    ->assertDontSeeText('1 × 1 kg')->assertSeeText('Remarks: '.$remark);
+            }
         }
         $perPerson = PerPersonOrderSummary::for(DailyOrderSummary::today());
         $this->assertCount(2, $perPerson->people[0]['lines']);

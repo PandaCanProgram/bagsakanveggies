@@ -10,8 +10,8 @@
             <tr>
                 <th scope="row">
                     <span class="a-emoji" aria-hidden="true">{{ $line['emoji'] }}</span> {{ $line['product'] }}
-                    @foreach ($line['remarks'] as $remark)
-                        <span class="a-item-remarks">{{ $remark['customer'] }} · Order #{{ $remark['order_id'] }} · {{ $remark['quantity'] }} × {{ $remark['unit'] }} — Remarks: {{ $remark['text'] }}</span>
+                    @foreach (collect($line['remarks'])->pluck('text')->filter(fn (string $text): bool => $text !== '')->unique() as $remark)
+                        <span class="a-item-remarks">Remarks: {{ $remark }}</span>
                     @endforeach
                 </th>
                 <td class="a-num">{{ $line['quantity'] }}</td>

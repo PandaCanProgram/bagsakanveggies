@@ -335,12 +335,12 @@ class CustomerOrderExportTest extends TestCase
     {
         $carrots = $this->product('Carrots');
         $cut = 'Cut small & keep <fresh>';
-        $first = $this->order('Juan', '09000000001', [
+        $this->order('Juan', '09000000001', [
             [$carrots, 'kg', 1, 100, $cut],
             [$carrots, 'kg', 2, 100, 'Whole'],
             [$carrots, 'kg', 3, 100],
         ]);
-        $second = $this->order('Juan', '09000000001', [[$carrots, 'kg', 4, 100, $cut]]);
+        $this->order('Juan', '09000000001', [[$carrots, 'kg', 4, 100, $cut]]);
         $this->order('Maria', '09000000002', [[$carrots, 'kg', 6, 100, 'Whole']]);
         $this->actingAs(User::factory()->create(['is_admin' => true]));
 
@@ -353,12 +353,26 @@ class CustomerOrderExportTest extends TestCase
                 $this->assertStringContainsString('Whole', implode("\n", $texts));
             }
 
+            $summary = new SimpleXMLElement($parts['xl/worksheets/sheet1.xml']);
             if ($route === 'admin.order-summary.export') {
-                $summary = new SimpleXMLElement($parts['xl/worksheets/sheet1.xml']);
                 $text = implode("\n", array_map(fn (SimpleXMLElement $cell): string => (string) $cell, $summary->xpath('//*[local-name()="t"]')));
-                $this->assertStringContainsString('Juan · Order #'.$first->id.' · 1 × kg — Remarks: '.$cut, $text);
-                $this->assertStringContainsString('Juan · Order #'.$second->id.' · 4 × kg — Remarks: '.$cut, $text);
+                $this->assertSame('Remarks', (string) $summary->sheetData->row[4]->c[2]->is->t);
                 $this->assertSame('16 kg', (string) $summary->sheetData->row[5]->c[1]->is->t);
+                $this->assertSame($cut."\nWhole", (string) $summary->sheetData->row[5]->c[2]->is->t);
+                $this->assertCount(7, $summary->sheetData->row);
+                foreach (['Juan', 'Maria', 'Order #', 'Remarks:'] as $excluded) {
+                    $this->assertStringNotContainsString($excluded, $text);
+                }
+            } else {
+                $lines = [];
+                foreach ($summary->sheetData->row as $row) {
+                    if ((string) ($row->c[0]->is->t ?? '') === 'Item') {
+                        $this->assertSame('Remarks', (string) $row->c[4]->is->t);
+                    } elseif ((string) ($row->c[0]->is->t ?? '') === 'Carrots') {
+                        $lines[] = [(string) $row->c[2]->is->t, (string) $row->c[4]->is->t];
+                    }
+                }
+                $this->assertSame([['5', $cut], ['2', 'Whole'], ['3', ''], ['6', 'Whole']], $lines);
             }
 
             $picking = new SimpleXMLElement($parts['xl/worksheets/sheet2.xml']);
@@ -416,7 +430,10 @@ class CustomerOrderExportTest extends TestCase
             $parts = $this->parts($this->get(route($route, ['date' => '2026-11-05', 'selection' => 1, 'people' => [$selected->id]]))->assertOk()->streamedContent());
             $this->assertStringNotContainsString('Exclude this remark', implode('', $parts));
             $this->assertStringNotContainsString('Tomorrow remark', implode('', $parts));
-            $this->assertStringContainsString('Remarks: 0', $parts['xl/worksheets/sheet1.xml']);
+            $summary = new SimpleXMLElement($parts['xl/worksheets/sheet1.xml']);
+            $remarksColumn = $route === 'admin.order-summary.export' ? 'C' : 'E';
+            $remarks = $summary->xpath('//*[local-name()="c" and starts-with(@r, "'.$remarksColumn.'")]/*[local-name()="is"]/*[local-name()="t" and text()="0"]');
+            $this->assertCount(1, $remarks);
             foreach ([2, 3] as $sheetNumber) {
                 $sheet = new SimpleXMLElement($parts['xl/worksheets/sheet'.$sheetNumber.'.xml']);
                 $row = $sheet->sheetData->row[4];
