@@ -21,16 +21,18 @@ class CustomerOrderWorkbook
         $customers = self::customers($people, $period);
         $matrix = [];
         $pricedLines = [];
+        $hasRemarks = false;
 
         foreach ($customers as $customer) {
             $id = $customer['id'];
 
             foreach ($customer['lines'] as $line) {
-                $key = json_encode([$line['productKey'], Str::lower(Str::squish($line['unit']))]);
-                $matrix[$key] ??= ['product' => $line['product'], 'unit' => $line['unit'], 'quantities' => []];
+                $hasRemarks = $hasRemarks || $line['remarks'] !== null;
+                $key = json_encode([$line['productKey'], Str::lower(Str::squish($line['unit'])), $line['remarks']]);
+                $matrix[$key] ??= ['product' => $line['product'], 'unit' => $line['unit'], 'remarks' => $line['remarks'], 'quantities' => []];
                 $matrix[$key]['quantities'][$id] = ($matrix[$key]['quantities'][$id] ?? 0) + $line['thousandths'];
                 $priceKey = $key.'|'.$line['priceCents'];
-                $pricedLines[$priceKey] ??= ['product' => $line['product'], 'unit' => $line['unit'], 'priceCents' => $line['priceCents'], 'thousandths' => 0, 'totalCents' => 0];
+                $pricedLines[$priceKey] ??= ['product' => $line['product'], 'unit' => $line['unit'], 'remarks' => $line['remarks'], 'priceCents' => $line['priceCents'], 'thousandths' => 0, 'totalCents' => 0];
                 $pricedLines[$priceKey]['thousandths'] += $line['thousandths'];
                 $pricedLines[$priceKey]['totalCents'] += $line['totalCents'];
             }
@@ -39,23 +41,25 @@ class CustomerOrderWorkbook
         uasort($pricedLines, fn (array $a, array $b): int => strnatcasecmp($a['product'].' '.$a['unit'], $b['product'].' '.$b['unit']) ?: $a['priceCents'] <=> $b['priceCents']);
         uasort($matrix, fn (array $a, array $b): int => strnatcasecmp($a['product'].' '.$a['unit'], $b['product'].' '.$b['unit']));
         $singlePage = array_sum(array_map(self::lineHeight(...), $pricedLines)) <= 540;
-        $picking = (new SimpleXlsx('Unified picking list', [29, 10, 15, 14, 16]))->forPrint(9, $singlePage, 4)
-            ->addRow(['UNIFIED PICKING LIST'], 'template-title', 24)->merge('A1:E1')
-            ->addRow([$period], 'bold', 22)->merge('A2:E2')
-            ->addRow(['Customer order prices. Different sizes and unit prices stay on separate rows.'], 'default', 32)->merge('A3:E3')
-            ->addRow(['ITEM', 'QTY', 'UNIT', 'Unit Price', 'Total Price'], 'template-header', 24);
+        $pickingLastColumn = $hasRemarks ? 'F' : 'E';
+        $picking = (new SimpleXlsx('Unified picking list', [29, 10, 15, 14, 16, ...($hasRemarks ? [32] : [])]))->forPrint(9, $singlePage, 4)
+            ->addRow(['UNIFIED PICKING LIST'], 'template-title', 24)->merge('A1:'.$pickingLastColumn.'1')
+            ->addRow([$period], 'bold', 22)->merge('A2:'.$pickingLastColumn.'2')
+            ->addRow([$hasRemarks ? 'Customer order prices. Different sizes, unit prices and remarks stay on separate rows.' : 'Customer order prices. Different sizes and unit prices stay on separate rows.'], 'default', 32)->merge('A3:'.$pickingLastColumn.'3')
+            ->addRow(['ITEM', 'QTY', 'UNIT', 'Unit Price', 'Total Price', ...($hasRemarks ? ['REMARKS'] : [])], 'template-header', 24);
         $summaries = [];
         $customerReferences = [];
 
         foreach (array_chunk($customers, 4) as $batchIndex => $batch) {
             $name = 'Packing summary'.($batchIndex ? ' '.($batchIndex + 1) : '');
             $lastColumn = SimpleXlsx::columnName(3 + count($batch));
+            $titleLastColumn = SimpleXlsx::columnName(3 + count($batch) + ($hasRemarks ? 1 : 0));
             $headerHeight = max(40, ...array_map(fn (array $customer): int => (int) ceil(mb_strlen($customer['name']) / 15) * 14, $batch));
-            $sheet = (new SimpleXlsx($name, [27, 9, 15, ...array_fill(0, count($batch), 16)]))->forPrint(9, $singlePage, 4)
-                ->addRow(['PACKING SUMMARY'], 'template-title', 24)->merge('A1:'.$lastColumn.'1')
-                ->addRow([$period], 'bold', 22)->merge('A2:'.$lastColumn.'2')
+            $sheet = (new SimpleXlsx($name, [27, 9, 15, ...array_fill(0, count($batch), 16), ...($hasRemarks ? [32] : [])]))->forPrint(9, $singlePage, 4)
+                ->addRow(['PACKING SUMMARY'], 'template-title', 24)->merge('A1:'.$titleLastColumn.'1')
+                ->addRow([$period], 'bold', 22)->merge('A2:'.$titleLastColumn.'2')
                 ->addRow()
-                ->addRow(['ITEM', 'QTY', 'UNIT', ...array_column($batch, 'name')], 'template-header', $headerHeight);
+                ->addRow(['ITEM', 'QTY', 'UNIT', ...array_column($batch, 'name'), ...($hasRemarks ? ['REMARKS'] : [])], 'template-header', $headerHeight);
             $batchIds = array_map(fn (array $customer): int => $customer['id'], $batch);
 
             foreach ($matrix as $line) {
@@ -77,12 +81,17 @@ class CustomerOrderWorkbook
                     if ($qty !== null) {
                         $customerReferences[$id][] = [
                             'product' => $line['product'], 'unit' => $line['unit'], 'qty' => $qty / 1000,
+                            'remarks' => $line['remarks'],
                             'reference' => "'".$name."'!".SimpleXlsx::columnName($index + 4).$row,
                         ];
                     }
                 }
 
-                $sheet->addRow($cells, ['cell', 'quantity', 'unit', ...array_fill(0, count($batch), 'quantity')], self::lineHeight($line));
+                if ($hasRemarks) {
+                    $cells[] = $line['remarks'];
+                }
+
+                $sheet->addRow($cells, ['cell', 'quantity', 'unit', ...array_fill(0, count($batch), 'quantity'), ...($hasRemarks ? ['cell'] : [])], self::lineHeight($line));
             }
 
             $summaries[] = $sheet;
@@ -95,7 +104,8 @@ class CustomerOrderWorkbook
             $picking->addRow([
                 $line['product'], $line['thousandths'] / 1000, $line['unit'], $line['priceCents'] / 100,
                 $line['totalCents'] / 100,
-            ], ['cell', 'quantity', 'unit', $priceStyle, $priceStyle], self::lineHeight($line));
+                ...($hasRemarks ? [$line['remarks']] : []),
+            ], ['cell', 'quantity', 'unit', $priceStyle, $priceStyle, ...($hasRemarks ? ['cell'] : [])], self::lineHeight($line));
         }
 
         $last = $picking->rowCount();
@@ -130,7 +140,7 @@ class CustomerOrderWorkbook
             while (isset($lists[0][$offsets[0]]) || isset($lists[1][$offsets[1]])) {
                 $left = $lists[0][$offsets[0]] ?? null;
                 $right = $lists[1][$offsets[1]] ?? null;
-                $height = max($left ? self::lineHeight($left) : 22, $right ? self::lineHeight($right) : 22);
+                $height = max($left ? self::lineHeight($left, inlineRemarks: true) : 22, $right ? self::lineHeight($right, inlineRemarks: true) : 22);
 
                 if ($usedHeight > 0 && $usedHeight + $height > 460) {
                     break;
@@ -149,7 +159,7 @@ class CustomerOrderWorkbook
                         $styles[] = 'default';
                     }
 
-                    array_push($cells, ...($line ? [$line['product'], SimpleXlsx::formula($line['reference'], $line['qty']), $line['unit']] : ['', '', '']));
+                    array_push($cells, ...($line ? [self::packingItem($line), SimpleXlsx::formula($line['reference'], $line['qty']), $line['unit']] : ['', '', '']));
                     array_push($styles, ...($line ? ['cell', 'quantity', 'unit'] : ['default', 'default', 'default']));
 
                     if ($line) {
@@ -220,7 +230,7 @@ class CustomerOrderWorkbook
 
     /**
      * @param  list<array{name: string, orders: list<array{id: int, time: string}>}>  $people
-     * @return list<array{id: int, name: string, date: string, lines: list<array{productKey: int|string, product: string, unit: string, thousandths: int, priceCents: int, totalCents: int}>}>
+     * @return list<array{id: int, name: string, date: string, lines: list<array{productKey: int|string, product: string, unit: string, remarks: string|null, thousandths: int, priceCents: int, totalCents: int}>}>
      */
     private static function customers(array $people, string $period): array
     {
@@ -233,6 +243,7 @@ class CustomerOrderWorkbook
                     'productKey' => $item->product_id ?? 'deleted: '.$item->product_name,
                     'product' => $item->product?->name ?? $item->product_name,
                     'unit' => $item->variant_label,
+                    'remarks' => $item->remarks === '' ? null : $item->remarks,
                     'thousandths' => (int) round($item->qty * 1000),
                     'priceCents' => (int) round((float) $item->unit_price * 100),
                     'totalCents' => (int) round($item->line_total * 100),
@@ -242,9 +253,22 @@ class CustomerOrderWorkbook
         }, $people);
     }
 
-    /** @param array{product: string, unit: string} $line */
-    private static function lineHeight(array $line): int
+    /** @param array{product: string, remarks: string|null} $line */
+    private static function packingItem(array $line): string
     {
-        return max(24, (int) ceil(mb_strlen($line['product']) / 24) * 14, (int) ceil(mb_strlen($line['unit']) / 12) * 14);
+        return $line['product'].($line['remarks'] !== null ? "\nRemarks: ".$line['remarks'] : '');
+    }
+
+    /** @param array{product: string, unit: string, remarks: string|null} $line */
+    private static function lineHeight(array $line, bool $inlineRemarks = false): int
+    {
+        $product = $inlineRemarks ? self::packingItem($line) : $line['product'];
+
+        return min(409, max(24, self::wrappedLines($product, 24) * 14, self::wrappedLines($line['unit'], 12) * 14, $inlineRemarks ? 0 : self::wrappedLines($line['remarks'] ?? '', 30) * 14));
+    }
+
+    private static function wrappedLines(string $text, int $width): int
+    {
+        return array_sum(array_map(fn (string $line): int => max(1, (int) ceil(mb_strlen($line) / $width)), explode("\n", $text)));
     }
 }

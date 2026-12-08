@@ -53,6 +53,10 @@ class DashboardController extends Controller
 
         foreach ($summary->lines as $line) {
             $sheet->addRow([$line['product'], $line['quantity']], ['cell', 'cell-right']);
+
+            foreach ($line['remarks'] as $remark) {
+                $this->addRemarksRow($sheet, $remark['customer'].' · Order #'.$remark['order_id'].' · '.$remark['quantity'].' × '.$remark['unit'].' — Remarks: '.$remark['text'], 'B', 54);
+            }
         }
 
         $sheet->addRow(['TOTAL', $summary->total], ['total', 'total-right']);
@@ -87,6 +91,10 @@ class DashboardController extends Controller
 
             foreach ($person['lines'] as $line) {
                 $sheet->addRow([$line['product'], $line['size'], Format::qty($line['qty']), Format::peso($line['amount'])], ['cell', 'cell', 'cell-right', 'cell-right']);
+
+                if ($line['remarks'] !== null && $line['remarks'] !== '') {
+                    $this->addRemarksRow($sheet, 'Remarks: '.$line['remarks'], 'D', 70);
+                }
             }
 
             if ($person['delivery_fee'] > 0) {
@@ -102,6 +110,14 @@ class DashboardController extends Controller
         $workbook = CustomerOrderWorkbook::appendTo($sheet, $people, $summary->day->format('F j, Y'), showPickingCurrency: false);
 
         return $this->download($workbook, 'orders-per-person-'.$summary->day->toDateString().'.xlsx');
+    }
+
+    private function addRemarksRow(SimpleXlsx $sheet, string $text, string $lastColumn, int $charactersPerLine): void
+    {
+        $row = $sheet->rowCount() + 1;
+        $lines = array_sum(array_map(fn (string $line): int => max(1, (int) ceil(mb_strlen($line) / $charactersPerLine)), explode("\n", $text)));
+        $sheet->addRow([$text], 'cell', min(409, max(24, $lines * 14 + 8)))
+            ->merge('A'.$row.':'.$lastColumn.$row);
     }
 
     /** @return list<array<string, mixed>> */

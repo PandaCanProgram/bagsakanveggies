@@ -331,6 +331,142 @@ class CustomerOrderExportTest extends TestCase
         }
     }
 
+    public function test_both_downloads_include_remarks_with_the_correct_quantities_in_every_sheet(): void
+    {
+        $carrots = $this->product('Carrots');
+        $cut = 'Cut small & keep <fresh>';
+        $first = $this->order('Juan', '09000000001', [
+            [$carrots, 'kg', 1, 100, $cut],
+            [$carrots, 'kg', 2, 100, 'Whole'],
+            [$carrots, 'kg', 3, 100],
+        ]);
+        $second = $this->order('Juan', '09000000001', [[$carrots, 'kg', 4, 100, $cut]]);
+        $this->order('Maria', '09000000002', [[$carrots, 'kg', 6, 100, 'Whole']]);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+
+        foreach (['admin.order-summary.export', 'admin.orders-per-person.export'] as $route) {
+            $parts = $this->parts($this->get(route($route, ['date' => '2026-11-05']))->assertOk()->streamedContent());
+            foreach ([1, 2, 3, 4] as $sheetNumber) {
+                $xml = new SimpleXMLElement($parts['xl/worksheets/sheet'.$sheetNumber.'.xml']);
+                $texts = array_map(fn (SimpleXMLElement $text): string => (string) $text, $xml->xpath('//*[local-name()="t"]'));
+                $this->assertStringContainsString($cut, implode("\n", $texts));
+                $this->assertStringContainsString('Whole', implode("\n", $texts));
+            }
+
+            if ($route === 'admin.order-summary.export') {
+                $summary = new SimpleXMLElement($parts['xl/worksheets/sheet1.xml']);
+                $text = implode("\n", array_map(fn (SimpleXMLElement $cell): string => (string) $cell, $summary->xpath('//*[local-name()="t"]')));
+                $this->assertStringContainsString('Juan · Order #'.$first->id.' · 1 × kg — Remarks: '.$cut, $text);
+                $this->assertStringContainsString('Juan · Order #'.$second->id.' · 4 × kg — Remarks: '.$cut, $text);
+                $this->assertSame('16 kg', (string) $summary->sheetData->row[5]->c[1]->is->t);
+            }
+
+            $picking = new SimpleXMLElement($parts['xl/worksheets/sheet2.xml']);
+            $this->assertSame('REMARKS', (string) $picking->sheetData->row[3]->c[5]->is->t);
+            $quantities = [];
+            foreach ($picking->sheetData->row as $row) {
+                if ((string) ($row->c[0]->is->t ?? '') === 'Carrots') {
+                    $quantities[(string) $row->c[5]->is->t] = (float) $row->c[1]->v;
+                    $this->assertSame(100.0, (float) $row->c[3]->v);
+                    $this->assertSame((float) $row->c[1]->v * 100, (float) $row->c[4]->v);
+                }
+            }
+            $this->assertCount(3, $quantities);
+            $this->assertSame(5.0, $quantities[$cut]);
+            $this->assertSame(8.0, $quantities['Whole']);
+            $this->assertSame(3.0, $quantities['']);
+            $this->assertSame(1600.0, (float) $picking->sheetData->row[7]->c[4]->v);
+            $this->assertSame('SUM(E5:E7)', (string) $picking->sheetData->row[7]->c[4]->f);
+            $styles = new SimpleXMLElement($parts['xl/styles.xml']);
+            $this->assertSame($route === 'admin.order-summary.export' ? '165' : '0', (string) $styles->cellXfs->xf[(int) $picking->sheetData->row[4]->c[3]['s']]['numFmtId']);
+
+            $matrix = new SimpleXMLElement($parts['xl/worksheets/sheet3.xml']);
+            $this->assertSame('REMARKS', (string) $matrix->sheetData->row[3]->c[5]->is->t);
+            foreach ($matrix->sheetData->row as $row) {
+                if ((string) ($row->c[0]->is->t ?? '') !== 'Carrots') {
+                    continue;
+                }
+                $this->assertSame('SUM(D'.$row['r'].':E'.$row['r'].')', (string) $row->c[1]->f);
+                if ((string) $row->c[5]->is->t === $cut) {
+                    $this->assertSame(5.0, (float) $row->c[3]->v);
+                    $this->assertSame('', (string) $row->c[4]->is->t);
+                } elseif ((string) $row->c[5]->is->t === 'Whole') {
+                    $this->assertSame(2.0, (float) $row->c[3]->v);
+                    $this->assertSame(6.0, (float) $row->c[4]->v);
+                }
+            }
+
+            $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
+            $this->assertSame("Carrots\nRemarks: ".$cut, (string) $packing->sheetData->row[4]->c[0]->is->t);
+            $this->assertSame(5.0, (float) $packing->sheetData->row[4]->c[1]->v);
+            $this->assertSame("Carrots\nRemarks: Whole", (string) $packing->sheetData->row[4]->c[4]->is->t);
+            $this->assertSame(6.0, (float) $packing->sheetData->row[4]->c[5]->v);
+        }
+    }
+
+    public function test_remarks_respect_customer_selection_and_day_filters_in_both_downloads(): void
+    {
+        $product = $this->product('Carrots');
+        $selected = $this->order('Selected customer', '09000000001', [[$product, 'kg', 2, 100, '0']]);
+        $this->order('Excluded customer', '09000000002', [[$product, 'kg', 10, 100, 'Exclude this remark']]);
+        $this->order('Selected customer', '09000000001', [[$product, 'kg', 10, 100, 'Tomorrow remark']], '2026-11-06 09:00');
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+
+        foreach (['admin.order-summary.export', 'admin.orders-per-person.export'] as $route) {
+            $parts = $this->parts($this->get(route($route, ['date' => '2026-11-05', 'selection' => 1, 'people' => [$selected->id]]))->assertOk()->streamedContent());
+            $this->assertStringNotContainsString('Exclude this remark', implode('', $parts));
+            $this->assertStringNotContainsString('Tomorrow remark', implode('', $parts));
+            $this->assertStringContainsString('Remarks: 0', $parts['xl/worksheets/sheet1.xml']);
+            foreach ([2, 3] as $sheetNumber) {
+                $sheet = new SimpleXMLElement($parts['xl/worksheets/sheet'.$sheetNumber.'.xml']);
+                $row = $sheet->sheetData->row[4];
+                $this->assertSame(2.0, (float) $row->c[1]->v);
+                $this->assertSame('0', (string) $row->c[count($row->c) - 1]->is->t);
+            }
+            $this->assertStringContainsString('Remarks: 0', $parts['xl/worksheets/sheet4.xml']);
+        }
+    }
+
+    public function test_long_multiline_remarks_wrap_and_continue_packing_lists_without_losing_data(): void
+    {
+        $remarks = '=Keep <fresh> & dry'."\n".str_repeat('x', 480);
+        $this->order('Juan', '09000000001', [
+            [$this->product('Carrots'), 'kg', 1, 100, $remarks],
+            [$this->product('Okra'), 'kg', 2, 100, $remarks],
+        ]);
+        $parts = $this->exportParts();
+        foreach ([1, 2, 3, 4] as $sheetNumber) {
+            $sheet = new SimpleXMLElement($parts['xl/worksheets/sheet'.$sheetNumber.'.xml']);
+            $remarkRows = 0;
+            foreach ($sheet->sheetData->row as $row) {
+                foreach ($row->c as $cell) {
+                    if (str_contains((string) ($cell->is->t ?? ''), $remarks)) {
+                        $remarkRows++;
+                        $this->assertSame('inlineStr', (string) $cell['t']);
+                        $this->assertFalse(isset($cell->f));
+                        $this->assertGreaterThan(24, (float) $row['ht']);
+                        $this->assertLessThanOrEqual(409, (float) $row['ht']);
+                    }
+                }
+            }
+            $this->assertSame(2, $remarkRows);
+        }
+        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
+        $this->assertCount(1, $packing->rowBreaks->brk);
+        $this->assertStringContainsString('Juan (continued)', $parts['xl/worksheets/sheet4.xml']);
+        foreach ($packing->sheetData->row as $row) {
+            foreach ($row->c as $cell) {
+                $this->assertMatchesRegularExpression('/^[ABC]\d+$/', (string) $cell['r']);
+                if (isset($cell->f)) {
+                    $this->assertStringStartsWith("'Packing summary'!D", (string) $cell->f);
+                }
+            }
+        }
+        foreach ($parts as $part) {
+            $this->assertTrue((new DOMDocument)->loadXML($part));
+        }
+    }
+
     /** @return array<string, string> */
     private function exportParts(): array
     {
@@ -343,7 +479,7 @@ class CustomerOrderExportTest extends TestCase
         return Product::create(['name' => $name, 'variants' => [['label' => '1 kg', 'price' => 100]]]);
     }
 
-    /** @param list<array{Product, string, float|int, int}> $lines */
+    /** @param list<array{0: Product, 1: string, 2: float|int, 3: int, 4?: string|null}> $lines */
     private function order(string $name, string $phone, array $lines, string $time = '2026-11-05 09:00'): Order
     {
         $total = array_sum(array_map(fn (array $line): float => round($line[2] * $line[3], 2), $lines));
@@ -353,10 +489,12 @@ class CustomerOrderExportTest extends TestCase
             'payment_method' => 'GCash', 'subtotal' => $total, 'delivery_fee' => 0, 'total' => $total,
         ]);
         $order->forceFill(['created_at' => $createdAt])->save();
-        foreach ($lines as [$product, $size, $quantity, $price]) {
+        foreach ($lines as $line) {
+            [$product, $size, $quantity, $price] = $line;
             $order->items()->create([
                 'product_id' => $product->id, 'product_name' => $product->name, 'variant_label' => $size,
                 'qty' => $quantity, 'unit_price' => $price, 'line_total' => round($quantity * $price, 2),
+                'remarks' => $line[4] ?? null,
             ]);
         }
 
