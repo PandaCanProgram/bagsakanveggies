@@ -118,114 +118,30 @@ class CustomerOrderWorkbook
             $workbook->addSheet($summary);
         }
 
-        $packing = (new SimpleXlsx('Packing lists', [25, 9, 15, 3, 25, 9, 15]))->forPrint(scale: 90);
+        foreach ($customers as $customer) {
+            $lines = $customerReferences[$customer['id']] ?? [];
 
-        $pending = array_values(array_filter(array_map(fn (array $customer): array => [
-            ...$customer, 'offset' => 0, 'part' => 1,
-        ], $customers), fn (array $customer): bool => isset($customerReferences[$customer['id']])));
-
-        while ($pending !== []) {
-            $pair = array_splice($pending, 0, 2);
-            $lists = array_map(fn (array $customer): array => $customerReferences[$customer['id']] ?? [], $pair);
-            $offsets = [$pair[0]['offset'], $pair[1]['offset'] ?? 0];
-
-            if ($packing->rowCount()) {
-                $packing->addRow([], 'default', 12);
-                $packing->breakBeforeRow($packing->rowCount() + 1);
+            if ($lines === []) {
+                continue;
             }
 
-            self::packingHeadings($packing, $pair, [true, isset($pair[1])]);
-            $usedHeight = 0;
+            $nameHeight = max(28, self::wrappedLines($customer['name'], 98) * 14 + 6);
+            $packing = (new SimpleXlsx('Packing - '.$customer['name'], [68, 12, 22]))->forPrint(paperSize: 14, singlePage: true)
+                ->addRow(['PACKING LIST'], 'template-title', 24)->merge('A1:C1')
+                ->addRow([$customer['name']], 'bold', $nameHeight)->merge('A2:C2')
+                ->addRow([$customer['date']], 'default', 22)->merge('A3:C3')
+                ->addRow(['ITEM', 'QTY', 'UNIT'], 'template-header', 24);
 
-            while (isset($lists[0][$offsets[0]]) || isset($lists[1][$offsets[1]])) {
-                $left = $lists[0][$offsets[0]] ?? null;
-                $right = $lists[1][$offsets[1]] ?? null;
-                $height = max($left ? self::lineHeight($left, inlineRemarks: true) : 22, $right ? self::lineHeight($right, inlineRemarks: true) : 22);
-
-                if ($usedHeight > 0 && $usedHeight + $height > 460) {
-                    break;
-                }
-
-                $cells = [];
-                $styles = [];
-
-                foreach ([$left, $right] as $index => $line) {
-                    if ($index && ! isset($pair[1])) {
-                        break;
-                    }
-
-                    if ($index) {
-                        $cells[] = '';
-                        $styles[] = 'default';
-                    }
-
-                    array_push($cells, ...($line ? [self::packingItem($line), SimpleXlsx::formula($line['reference'], $line['qty']), $line['unit']] : ['', '', '']));
-                    array_push($styles, ...($line ? ['cell', 'quantity', 'unit'] : ['default', 'default', 'default']));
-
-                    if ($line) {
-                        $offsets[$index]++;
-                    }
-                }
-
-                $packing->addRow($cells, $styles, $height);
-                $usedHeight += $height;
+            foreach ($lines as $line) {
+                $item = self::packingItem($line);
+                $height = min(409, max(18, self::wrappedLines($item, 64) * 14 + 4, self::wrappedLines($line['unit'], 18) * 14 + 4));
+                $packing->addRow([$item, SimpleXlsx::formula($line['reference'], $line['qty']), $line['unit']], ['cell', 'quantity', 'unit'], $height);
             }
 
-            $continuations = [];
-
-            foreach ($pair as $side => $customer) {
-                if (isset($lists[$side][$offsets[$side]])) {
-                    $continuations[] = [...$customer, 'offset' => $offsets[$side], 'part' => $customer['part'] + 1];
-                }
-            }
-
-            $pending = [...$continuations, ...$pending];
+            $workbook->addSheet($packing);
         }
 
-        return $workbook->addSheet($packing);
-    }
-
-    /**
-     * @param  list<array{name: string, date: string, part: int}>  $pair
-     * @param  array{bool, bool}  $active
-     */
-    private static function packingHeadings(SimpleXlsx $sheet, array $pair, array $active): void
-    {
-        $nameHeight = max(40, ...array_map(fn (array $customer): int => (int) ceil(mb_strlen($customer['name']) / 40) * 14, $pair));
-        $heights = [24, $nameHeight, 22, 24];
-        $rowStyles = ['template-title', 'bold', 'default', 'template-header'];
-
-        foreach ($heights as $index => $height) {
-            $row = $sheet->rowCount() + 1;
-            $cells = [];
-            $styles = [];
-
-            foreach ($active as $side => $hasItems) {
-                if ($side && ! $hasItems) {
-                    break;
-                }
-
-                if ($side) {
-                    $cells[] = '';
-                    $styles[] = 'default';
-                }
-
-                $values = $hasItems ? match ($index) {
-                    0 => ['PACKING LIST', '', ''],
-                    1 => [$pair[$side]['name'].($pair[$side]['part'] > 1 ? ' (continued)' : ''), '', ''],
-                    2 => [$pair[$side]['date'], '', ''],
-                    3 => ['ITEM', 'QTY', 'UNIT'],
-                } : ['', '', ''];
-                array_push($cells, ...$values);
-                array_push($styles, ...array_fill(0, 3, $hasItems ? $rowStyles[$index] : 'default'));
-
-                if ($hasItems && $index < 3) {
-                    $sheet->merge(($side ? 'E' : 'A').$row.':'.($side ? 'G' : 'C').$row);
-                }
-            }
-
-            $sheet->addRow($cells, $styles, $height);
-        }
+        return $workbook;
     }
 
     /**
@@ -260,11 +176,9 @@ class CustomerOrderWorkbook
     }
 
     /** @param array{product: string, unit: string, remarks: string|null} $line */
-    private static function lineHeight(array $line, bool $inlineRemarks = false): int
+    private static function lineHeight(array $line): int
     {
-        $product = $inlineRemarks ? self::packingItem($line) : $line['product'];
-
-        return min(409, max(24, self::wrappedLines($product, 24) * 14, self::wrappedLines($line['unit'], 12) * 14, $inlineRemarks ? 0 : self::wrappedLines($line['remarks'] ?? '', 30) * 14));
+        return min(409, max(24, self::wrappedLines($line['product'], 24) * 14, self::wrappedLines($line['unit'], 12) * 14, self::wrappedLines($line['remarks'] ?? '', 30) * 14));
     }
 
     private static function wrappedLines(string $text, int $width): int

@@ -37,7 +37,7 @@ class CustomerOrderExportTest extends TestCase
             $parts = $this->parts($response->streamedContent());
             $book = new SimpleXMLElement($parts['xl/workbook.xml']);
             $names = array_map(fn ($sheet): string => (string) $sheet['name'], iterator_to_array($book->sheets->sheet, false));
-            $this->assertSame([$route === 'admin.order-summary.export' ? 'Order summary' : 'Orders per person', 'Unified picking list', 'Packing summary', 'Packing lists'], $names);
+            $this->assertSame([$route === 'admin.order-summary.export' ? 'Order summary' : 'Orders per person', 'Unified picking list', 'Packing summary', 'Packing - Juan'], $names);
             foreach (['Maria excluded', 'Tomorrow excluded', 'Okra', 'PO item excluded', 'Purchase details'] as $excluded) {
                 $this->assertStringNotContainsString($excluded, implode('', $parts));
             }
@@ -170,7 +170,7 @@ class CustomerOrderExportTest extends TestCase
         }
     }
 
-    public function test_all_orders_downloads_every_customer_with_separate_packing_columns_and_lists(): void
+    public function test_all_orders_downloads_every_customer_with_their_own_packing_sheet(): void
     {
         $this->order('Engr. Panda', '09171234567', [[$this->product('Carrots'), 'kg', 1, 100]]);
         $this->order('anthony', '09171234567', [[$this->product('Okra'), 'kg', 2, 100]]);
@@ -183,14 +183,15 @@ class CustomerOrderExportTest extends TestCase
         $this->assertSame('anthony', (string) $matrix->sheetData->row[3]->c[4]->is->t);
         $this->assertSame(1.0, (float) $matrix->sheetData->row[4]->c[3]->v);
         $this->assertSame(2.0, (float) $matrix->sheetData->row[5]->c[4]->v);
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
-        $this->assertSame('Engr. Panda', (string) $packing->sheetData->row[1]->c[0]->is->t);
-        $this->assertSame('anthony', (string) $packing->sheetData->row[1]->c[4]->is->t);
+        $panda = $this->assertSinglePagePacking($parts, 4, 'Engr. Panda', 1);
+        $anthony = $this->assertSinglePagePacking($parts, 5, 'anthony', 1);
+        $this->assertSame('Carrots', (string) $panda->sheetData->row[4]->c[0]->is->t);
+        $this->assertSame('Okra', (string) $anthony->sheetData->row[4]->c[0]->is->t);
         $picking = new SimpleXMLElement($parts['xl/worksheets/sheet2.xml']);
         $this->assertSame(300.0, (float) $picking->sheetData->row[6]->c[4]->v);
     }
 
-    public function test_many_customers_have_readable_summary_sheets_and_two_packing_lists_per_page(): void
+    public function test_many_customers_have_one_long_bond_packing_page_each_with_valid_summary_links(): void
     {
         $product = $this->product('Carrots');
         for ($index = 0; $index < 6; $index++) {
@@ -198,20 +199,18 @@ class CustomerOrderExportTest extends TestCase
         }
         $parts = $this->exportParts();
         $book = new SimpleXMLElement($parts['xl/workbook.xml']);
-        $this->assertCount(5, $book->sheets->sheet);
+        $this->assertCount(10, $book->sheets->sheet);
         $this->assertSame('Packing summary 2', (string) $book->sheets->sheet[3]['name']);
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet5.xml']);
-        $this->assertCount(2, $packing->rowBreaks->brk);
-        $this->assertSame('0', (string) $packing->sheetPr->pageSetUpPr['fitToPage']);
-        $this->assertSame('90', (string) $packing->pageSetup['scale']);
-        foreach ($packing->sheetData->row as $row) {
-            if (count($row->c) === 0) {
-                $this->assertLessThanOrEqual(12, (float) $row['ht']);
-            }
+        foreach (range(0, 5) as $index) {
+            $packing = $this->assertSinglePagePacking($parts, $index + 5, 'Customer '.$index, 1);
+            $summaryName = $index < 4 ? 'Packing summary' : 'Packing summary 2';
+            $column = chr(ord('D') + $index % 4);
+            $this->assertSame("'".$summaryName."'!".$column.'5', (string) $packing->sheetData->row[4]->c[1]->f);
+            $this->assertSame(2.0, (float) $packing->sheetData->row[4]->c[1]->v);
         }
     }
 
-    public function test_odd_packing_lists_have_no_empty_table_and_preserve_quantity_format(): void
+    public function test_each_packing_sheet_has_no_empty_table_and_preserves_quantity_format(): void
     {
         $carrots = $this->product('Carrots');
         $okra = $this->product('Okra');
@@ -220,32 +219,24 @@ class CustomerOrderExportTest extends TestCase
         $this->order('Third', '09000000003', [[$okra, 'bag', 2, 100]]);
         $okra->delete();
         $parts = $this->exportParts();
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
         $styles = new SimpleXMLElement($parts['xl/styles.xml']);
-        $this->assertCount(1, $packing->rowBreaks->brk);
-        $lastPage = (int) $packing->rowBreaks->brk['id'] + 1;
-        foreach ($packing->sheetData->row as $row) {
-            foreach ($row->c as $cell) {
-                if ((int) $row['r'] >= $lastPage) {
-                    $this->assertMatchesRegularExpression('/^[ABC]\d+$/', (string) $cell['r']);
+        foreach ([['First', 2], ['Second', 1], ['Third', 1]] as $index => [$name, $count]) {
+            $packing = $this->assertSinglePagePacking($parts, $index + 4, $name, $count);
+            foreach ($packing->sheetData->row as $row) {
+                foreach ($row->c as $cell) {
+                    if (isset($cell->v)) {
+                        $style = $styles->cellXfs->xf[(int) $cell['s']];
+                        $this->assertSame('center', (string) $style->alignment['horizontal']);
+                        $this->assertSame('0', (string) $style['numFmtId']);
+                    }
                 }
-                if (isset($cell->v)) {
-                    $style = $styles->cellXfs->xf[(int) $cell['s']];
-                    $this->assertSame('center', (string) $style->alignment['horizontal']);
-                    $this->assertSame('0', (string) $style['numFmtId']);
-                }
-            }
-        }
-        foreach ($packing->mergeCells->mergeCell as $merge) {
-            if (preg_match('/^E(\d+):/', (string) $merge['ref'], $match)) {
-                $this->assertLessThan($lastPage, (int) $match[1]);
             }
         }
         $this->assertStringContainsString('<v>3.997</v>', $parts['xl/worksheets/sheet4.xml']);
         $this->assertStringContainsString('Okra', $parts['xl/worksheets/sheet2.xml']);
     }
 
-    public function test_a_right_hand_continuation_moves_left_and_shares_the_next_page_with_the_next_customer(): void
+    public function test_a_long_customer_keeps_all_items_on_one_page_between_other_customers_in_both_exports(): void
     {
         $short = $this->product('Short item');
         $this->order('First hotel', '09000000001', [[$short, 'kg', 1, 100]]);
@@ -255,27 +246,27 @@ class CustomerOrderExportTest extends TestCase
         }
         $this->order('Long hotel', '09000000002', $lines);
         $this->order('Next hotel', '09000000003', [[$short, 'kg', 2, 100]]);
-        $parts = $this->exportParts();
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
-        $this->assertCount(1, $packing->rowBreaks->brk);
-        $secondPage = (int) $packing->rowBreaks->brk[0]['id'];
-        $this->assertSame('PACKING LIST', (string) $packing->sheetData->row[$secondPage]->c[0]->is->t);
-        $this->assertSame('Long hotel (continued)', (string) $packing->sheetData->row[$secondPage + 1]->c[0]->is->t);
-        $this->assertSame('Next hotel', (string) $packing->sheetData->row[$secondPage + 1]->c[4]->is->t);
-        $items = [];
-        foreach ($packing->sheetData->row as $row) {
-            foreach ($row->c as $cell) {
-                $value = (string) ($cell->is->t ?? '');
+        foreach (['admin.order-summary.export', 'admin.orders-per-person.export'] as $route) {
+            $parts = $this->exportParts($route);
+            $this->assertSinglePagePacking($parts, 4, 'First hotel', 1);
+            $packing = $this->assertSinglePagePacking($parts, 5, 'Long hotel', 35);
+            $this->assertSinglePagePacking($parts, 6, 'Next hotel', 1);
+            $items = [];
+            foreach ($packing->sheetData->row as $row) {
+                $value = (string) ($row->c[0]->is->t ?? '');
                 if (str_starts_with($value, 'Hotel item ')) {
                     $items[] = $value;
+                    $this->assertSame(1.0, (float) $row->c[1]->v);
                 }
             }
+            $this->assertCount(35, $items);
+            $this->assertCount(35, array_unique($items));
+            $this->assertSame('Hotel item 00', $items[0]);
+            $this->assertSame('Hotel item 34', $items[34]);
         }
-        $this->assertCount(35, $items);
-        $this->assertCount(35, array_unique($items));
     }
 
-    public function test_both_long_lists_keep_their_items_when_one_finishes_before_the_other(): void
+    public function test_multiple_long_lists_each_have_their_own_complete_single_page(): void
     {
         foreach ([35, 40, 1] as $customer => $count) {
             $lines = [];
@@ -285,16 +276,12 @@ class CustomerOrderExportTest extends TestCase
             $this->order('Hotel '.$customer, '0900000000'.$customer, $lines);
         }
         $parts = $this->exportParts();
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
-        $this->assertCount(2, $packing->rowBreaks->brk);
-        $thirdPage = (int) $packing->rowBreaks->brk[1]['id'];
-        $this->assertSame('Hotel 1 (continued)', (string) $packing->sheetData->row[$thirdPage + 1]->c[0]->is->t);
-        $this->assertSame('Hotel 2', (string) $packing->sheetData->row[$thirdPage + 1]->c[4]->is->t);
         $items = [];
-        foreach ($packing->sheetData->row as $row) {
-            foreach ($row->c as $cell) {
-                $value = (string) ($cell->is->t ?? '');
-                if (preg_match('/^C\d item /', $value)) {
+        foreach ([35, 40, 1] as $customer => $count) {
+            $packing = $this->assertSinglePagePacking($parts, $customer + 4, 'Hotel '.$customer, $count);
+            foreach ($packing->sheetData->row as $row) {
+                $value = (string) ($row->c[0]->is->t ?? '');
+                if (str_starts_with($value, 'C'.$customer.' item ')) {
                     $items[] = $value;
                 }
             }
@@ -303,7 +290,7 @@ class CustomerOrderExportTest extends TestCase
         $this->assertCount(76, array_unique($items));
     }
 
-    public function test_long_customer_lists_continue_without_losing_items_and_keep_text_safe(): void
+    public function test_long_customer_lists_fit_one_page_without_losing_items_and_keep_text_safe(): void
     {
         $lines = [];
         for ($index = 0; $index < 35; $index++) {
@@ -311,8 +298,7 @@ class CustomerOrderExportTest extends TestCase
         }
         $this->order('=Customer & One', '09000000001', $lines);
         $parts = $this->exportParts();
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
-        $this->assertGreaterThan(0, count($packing->rowBreaks->brk));
+        $packing = $this->assertSinglePagePacking($parts, 4, '=Customer & One', 35);
         $items = 0;
         foreach ($packing->sheetData->row as $row) {
             if (str_starts_with((string) ($row->c[0]->is->t ?? ''), 'Item ')) {
@@ -413,8 +399,9 @@ class CustomerOrderExportTest extends TestCase
             $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
             $this->assertSame("Carrots\nRemarks: ".$cut, (string) $packing->sheetData->row[4]->c[0]->is->t);
             $this->assertSame(5.0, (float) $packing->sheetData->row[4]->c[1]->v);
-            $this->assertSame("Carrots\nRemarks: Whole", (string) $packing->sheetData->row[4]->c[4]->is->t);
-            $this->assertSame(6.0, (float) $packing->sheetData->row[4]->c[5]->v);
+            $maria = $this->assertSinglePagePacking($parts, 5, 'Maria', 1);
+            $this->assertSame("Carrots\nRemarks: Whole", (string) $maria->sheetData->row[4]->c[0]->is->t);
+            $this->assertSame(6.0, (float) $maria->sheetData->row[4]->c[1]->v);
         }
     }
 
@@ -444,7 +431,7 @@ class CustomerOrderExportTest extends TestCase
         }
     }
 
-    public function test_long_multiline_remarks_wrap_and_continue_packing_lists_without_losing_data(): void
+    public function test_long_multiline_remarks_wrap_and_stay_on_one_packing_page_without_losing_data(): void
     {
         $remarks = '=Keep <fresh> & dry'."\n".str_repeat('x', 480);
         $this->order('Juan', '09000000001', [
@@ -468,9 +455,7 @@ class CustomerOrderExportTest extends TestCase
             }
             $this->assertSame(2, $remarkRows);
         }
-        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet4.xml']);
-        $this->assertCount(1, $packing->rowBreaks->brk);
-        $this->assertStringContainsString('Juan (continued)', $parts['xl/worksheets/sheet4.xml']);
+        $packing = $this->assertSinglePagePacking($parts, 4, 'Juan', 2);
         foreach ($packing->sheetData->row as $row) {
             foreach ($row->c as $cell) {
                 $this->assertMatchesRegularExpression('/^[ABC]\d+$/', (string) $cell['r']);
@@ -484,11 +469,78 @@ class CustomerOrderExportTest extends TestCase
         }
     }
 
+    public function test_long_duplicate_and_special_customer_names_have_distinct_valid_packing_tabs_and_print_areas(): void
+    {
+        $prefix = "O'Brien / [Client]: ".str_repeat('Shared name ', 4);
+        $names = [$prefix.'First', $prefix.'Second', $prefix.'First'];
+        $product = $this->product('Carrots');
+        foreach ($names as $index => $name) {
+            $this->order($name, '0900000000'.$index, [[$product, 'kg', $index + 1, 100]]);
+        }
+
+        $parts = $this->exportParts();
+        $book = new SimpleXMLElement($parts['xl/workbook.xml']);
+        $tabNames = [];
+        foreach ($names as $index => $name) {
+            $packing = $this->assertSinglePagePacking($parts, $index + 4, $name, 1);
+            $tabName = (string) $book->sheets->sheet[$index + 3]['name'];
+            $this->assertLessThanOrEqual(31, mb_strlen($tabName));
+            foreach (['\\', '/', '?', '*', '[', ']', ':'] as $invalid) {
+                $this->assertStringNotContainsString($invalid, $tabName);
+            }
+            $tabNames[] = $tabName;
+            $this->assertSame((float) $index + 1, (float) $packing->sheetData->row[4]->c[1]->v);
+            $this->assertSame('inlineStr', (string) $packing->sheetData->row[1]->c[0]['t']);
+        }
+        $this->assertCount(3, array_unique($tabNames));
+        foreach ($parts as $part) {
+            $this->assertTrue((new DOMDocument)->loadXML($part));
+        }
+    }
+
+    /** @param array<string, string> $parts */
+    private function assertSinglePagePacking(array $parts, int $sheetNumber, string $customer, int $itemCount): SimpleXMLElement
+    {
+        $packing = new SimpleXMLElement($parts['xl/worksheets/sheet'.$sheetNumber.'.xml']);
+        $this->assertSame('PACKING LIST', (string) $packing->sheetData->row[0]->c[0]->is->t);
+        $this->assertSame($customer, (string) $packing->sheetData->row[1]->c[0]->is->t);
+        $this->assertSame('November 5, 2026', (string) $packing->sheetData->row[2]->c[0]->is->t);
+        $this->assertSame('14', (string) $packing->pageSetup['paperSize']);
+        $this->assertSame('portrait', (string) $packing->pageSetup['orientation']);
+        $this->assertSame('1', (string) $packing->sheetPr->pageSetUpPr['fitToPage']);
+        $this->assertSame('1', (string) $packing->pageSetup['fitToWidth']);
+        $this->assertSame('1', (string) $packing->pageSetup['fitToHeight']);
+        $this->assertFalse(isset($packing->pageSetup['scale']));
+        $this->assertFalse(isset($packing->rowBreaks));
+        $this->assertCount($itemCount + 4, $packing->sheetData->row);
+        $this->assertCount(3, $packing->cols->col);
+        $this->assertStringNotContainsString('(continued)', $parts['xl/worksheets/sheet'.$sheetNumber.'.xml']);
+        foreach ($packing->sheetData->row as $row) {
+            $this->assertGreaterThan(0, count($row->c));
+            foreach ($row->c as $cell) {
+                $this->assertMatchesRegularExpression('/^[ABC]\d+$/', (string) $cell['r']);
+            }
+        }
+
+        $book = new SimpleXMLElement($parts['xl/workbook.xml']);
+        $sheetName = (string) $book->sheets->sheet[$sheetNumber - 1]['name'];
+        $this->assertStringStartsWith('Packing - ', $sheetName);
+        $areas = [];
+        foreach ($book->definedNames->definedName as $name) {
+            if ((string) $name['name'] === '_xlnm.Print_Area' && (int) $name['localSheetId'] === $sheetNumber - 1) {
+                $areas[] = (string) $name;
+            }
+        }
+        $this->assertSame(["'".str_replace("'", "''", $sheetName)."'!\$A\$1:\$C\$".($itemCount + 4)], $areas);
+
+        return $packing;
+    }
+
     /** @return array<string, string> */
-    private function exportParts(): array
+    private function exportParts(string $exportRoute = 'admin.orders-per-person.export'): array
     {
         return $this->parts($this->actingAs(User::factory()->create(['is_admin' => true]))
-            ->get(route('admin.orders-per-person.export', ['date' => '2026-11-05']))->assertOk()->streamedContent());
+            ->get(route($exportRoute, ['date' => '2026-11-05']))->assertOk()->streamedContent());
     }
 
     private function product(string $name): Product
